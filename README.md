@@ -72,7 +72,7 @@ weights (`model.safetensors`) and their configuration (`config.json`):
 Download a checkpoint (the Quick Start uses `surround-bidir-1440`):
 
 ```bash
-hf download facebook/surround --include "surround-bidir-1440/*" --local-dir checkpoints
+hf download facebook/surround --include "config.json" --include "surround-bidir-1440/*" --local-dir checkpoints
 ```
 
 The 1440p checkpoints need about 96 GB of GPU memory for an 81-frame clip; on smaller GPUs, use the 960p ones.
@@ -103,7 +103,7 @@ instead of `--points` and `--path` to try another seed without rendering again.
 To use the 960p checkpoint instead, download it and generate from the same render:
 
 ```bash
-hf download facebook/surround --include "surround-bidir-960/*" --local-dir checkpoints
+hf download facebook/surround --include "config.json" --include "surround-bidir-960/*" --local-dir checkpoints
 python -m surround.generate --images demo/nyc_living/images --render outputs/demo/render.mp4 \
     --prompt demo/nyc_living/prompt.txt --checkpoint checkpoints/surround-bidir-960 --output outputs/demo_960
 ```
