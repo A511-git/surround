@@ -38,6 +38,12 @@ from surround.point_cloud_conditioning.erp_circular_vae import (
     decode_circular,
     encode_circular,
 )
+from surround.inference.residency import (
+    StageResidency,
+    apply_compute_precision,
+    inference_residency,
+    release_pixel_frames,
+)
 from surround.point_cloud_conditioning.features import (
     point_cloud_token_features,
     render_feature_dim,
@@ -220,6 +226,9 @@ class PointCloudOmniMoTModel(OmniMoTModel):
         self._target_rope_start = target_rope_start
         # Cosmos builds the network inside its constructor; the patch size is recorded there.
         self._patch_size: int | None = None
+        self._stage_residency: StageResidency | None = None
+        # One dtype for the whole run, chosen before Cosmos reads config.precision.
+        apply_compute_precision(config)
         super().__init__(config)
 
     def set_up_scheduler_and_sampler(self) -> None:
@@ -245,6 +254,40 @@ class PointCloudOmniMoTModel(OmniMoTModel):
                 network_config.latent_channel_size, network_config.latent_patch_size
             ),
         )
+
+    def _stage(self) -> StageResidency | None:
+        """Inference-only. Training leaves every weight where Cosmos put it."""
+        if not inference_residency(self):
+            return None
+        if self._stage_residency is None:
+            self._stage_residency = StageResidency(self)
+            self._stage_residency.prepare()
+            ema = getattr(self, "net_ema", None)
+            if isinstance(ema, nn.Module):
+                ema.to(device="cpu")
+        return self._stage_residency
+
+    def get_data_and_condition(
+        self,
+        data_batch: dict[str, Any],
+        iteration: int = 1,
+        vision_condition_indexes: list[list[int]] | None = None,
+    ) -> GenerationDataClean:
+        stage = self._stage()
+        if stage is None:
+            return super().get_data_and_condition(
+                data_batch, iteration, vision_condition_indexes
+            )
+        # Encode uses the VAE. The generator stays on CPU until denoising.
+        stage.prepare()
+        stage.layers_to_cpu()
+        stage.vae_to(stage.device)
+        result = super().get_data_and_condition(
+            data_batch, iteration, vision_condition_indexes
+        )
+        stage.vae_to("cpu")
+        release_pixel_frames(self, result, data_batch)
+        return result
 
     def build_vision_patch_features(
         self,
@@ -327,12 +370,22 @@ class PointCloudOmniMoTModel(OmniMoTModel):
 
     @torch.no_grad()
     def decode(self, latent: torch.Tensor) -> torch.Tensor:
+        stage = self._stage()
+        if stage is not None:
+            stage.prepare()
+            stage.layers_to_cpu()
+            stage.vae_to(stage.device)
+            latent = stage.cast_latent(latent)
         if not self._circular_erp:
-            return super().decode(latent)
-        _require_equirectangular(latent, "circular decoding")
-        return decode_circular(
-            super().decode, latent, self.tokenizer_vision_gen.spatial_compression_factor
-        )
+            decoded = super().decode(latent)
+        else:
+            _require_equirectangular(latent, "circular decoding")
+            decoded = decode_circular(
+                super().decode, latent, self.tokenizer_vision_gen.spatial_compression_factor
+            )
+        if stage is not None:
+            stage.vae_to("cpu")
+        return decoded
 
 
 def _require_equirectangular(x: torch.Tensor, use: str) -> None:
