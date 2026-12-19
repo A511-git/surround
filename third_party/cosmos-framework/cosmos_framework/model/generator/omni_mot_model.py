@@ -291,14 +291,20 @@ class OmniMoTModel(ImaginaireModel):
             mp_policy=mp_policy,
         )
 
+        # Inference materializes on CPU. to_empty on CUDA would reserve every
+        # decoder layer before the layer window exists. init_weights still runs
+        # so buffers exist before the checkpoint load fills the CPU tensors.
+        parallel = self.config.parallelism
+        if isinstance(parallel, dict):
+            inference = bool(parallel.get("enable_inference_mode", False))
+        else:
+            inference = bool(getattr(parallel, "enable_inference_mode", False))
+        materialize_device = Device.CPU if inference else DEVICE
         with misc.timer("meta to cuda and broadcast model states"):
             net = net.to(dtype=dtype)
-            net.to_empty(device=DEVICE)
-            if DEVICE == Device.CUDA:
-                # Weight initialization is not needed for other devices (cpu,
-                # meta), since they are only for checkpoint conversion and smoke
-                # tests.
-                net.init_weights(buffer_device=DEVICE)
+            net.to_empty(device=materialize_device)
+            if materialize_device == Device.CUDA or inference:
+                net.init_weights(buffer_device=materialize_device)
                 if lora_enabled:
                     self._init_lora_weights_post_materialization(net)
 
