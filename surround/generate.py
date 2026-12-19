@@ -17,8 +17,10 @@ autoregressive ones) and runs it. The output folder ends up with:
     request.jsonl        the inference request
     seed1/vision.mp4     the generated video (one folder per seed)
 
-``--render`` reuses an existing render instead, for example to try another ``--seed``. Run it on
-one GPU; the step-by-step tools in ``surround.tools`` and ``surround.inference.cli`` cover
+``--render`` reuses an existing render instead, for example to try another ``--seed``.
+``--cached-layers`` is how many decoder layers stay on the GPU during denoising.
+Omitted, it uses the saved benchmark for this GPU, or 10.
+Run it on one GPU; the step-by-step tools in ``surround.tools`` and ``surround.inference.cli`` cover
 everything else.
 """
 
@@ -66,7 +68,23 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True, help="checkpoint folder")
     parser.add_argument("--output", type=Path, required=True, help="output folder")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument(
+        "--cached-layers",
+        type=int,
+        default=None,
+        help="decoder layers kept on the GPU during denoising (1 to 36)",
+    )
+    parser.add_argument(
+        "--benchmark-config",
+        type=Path,
+        default=None,
+        help="saved layer-window benchmark; used when --cached-layers is omitted",
+    )
     args = parser.parse_args()
+    if args.cached_layers is not None:
+        from surround.inference.residency import set_cached_layers
+
+        set_cached_layers(args.cached_layers)
     if args.render is None and (args.points is None or args.path is None):
         parser.error("give --points and --path, or --render")
     if args.render is not None and (args.points is not None or args.path is not None):
@@ -90,15 +108,18 @@ def main() -> None:
     request_file = args.output / "request.jsonl"
     request = build_request(render, args.images, prompt, model, name=f"seed{args.seed}", seed=args.seed)
     write_request(request, request_file)
-    cli.run(
-        [
-            "-i", str(request_file),
-            "-o", str(args.output),
-            "--checkpoint-path", str(args.checkpoint),
-            "--config-file", str(config_file),
-            *_ENGINE_FLAGS,
-        ]
-    )
+    command = [
+        "-i", str(request_file),
+        "-o", str(args.output),
+        "--checkpoint-path", str(args.checkpoint),
+        "--config-file", str(config_file),
+        *_ENGINE_FLAGS,
+    ]
+    if args.cached_layers is not None:
+        command.extend(["--cached-layers", str(args.cached_layers)])
+    if args.benchmark_config is not None:
+        command.extend(["--benchmark-config", str(args.benchmark_config)])
+    cli.run(command)
     print(f"wrote {args.output / request['name'] / 'vision.mp4'}")
 
 

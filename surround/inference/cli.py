@@ -12,8 +12,8 @@
         --parallelism-preset latency --max-num-seqs 1 \\
         --no-guardrails --no-use-torch-compile --no-use-ema-weights
 
-Options other than the four paths go to the Cosmos inference engine. ``surround.generate``
-writes the request and runs this for you.
+Options other than the four paths, ``--cached-layers`` and ``--benchmark-config`` go to the Cosmos inference engine.
+``surround.generate`` writes the request and runs this for you.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+import yaml
 
 # Expandable segments cut CUDA memory fragmentation, which lets the 1440p checkpoints fit on 96 GB GPUs; they change
 # how memory is allocated, not the results. Set before PyTorch initialises CUDA; an explicit setting wins.
@@ -40,6 +42,8 @@ class Invocation:
     checkpoint_path: Path
     config_file: Path
     forwarded_arguments: tuple[str, ...]
+    cached_layers: int | None
+    benchmark_config: Path | None
 
 
 def _exactly_one(values: list[Path] | None, flag: str) -> Path:
@@ -54,6 +58,18 @@ def parse_invocation(arguments: Sequence[str]) -> Invocation:
     parser.add_argument("-o", "--output-dir", action="append", type=Path)
     parser.add_argument("--checkpoint-path", action="append", type=Path)
     parser.add_argument("--config-file", action="append", type=Path)
+    parser.add_argument(
+        "--cached-layers",
+        type=int,
+        default=None,
+        help="decoder layers kept on the GPU during denoising (1 to 36)",
+    )
+    parser.add_argument(
+        "--benchmark-config",
+        type=Path,
+        default=None,
+        help="saved layer-window benchmark; used when --cached-layers is omitted",
+    )
     parsed, remaining = parser.parse_known_args(arguments)
     return Invocation(
         input_path=_exactly_one(parsed.input_path, "--input-path"),
@@ -61,7 +77,35 @@ def parse_invocation(arguments: Sequence[str]) -> Invocation:
         checkpoint_path=_exactly_one(parsed.checkpoint_path, "--checkpoint-path"),
         config_file=_exactly_one(parsed.config_file, "--config-file"),
         forwarded_arguments=tuple(remaining),
+        cached_layers=parsed.cached_layers,
+        benchmark_config=parsed.benchmark_config,
     )
+
+
+def _clip_height(config_file: Path) -> int | None:
+    """Clip height written into the checkpoint's model config."""
+    try:
+        document = yaml.safe_load(config_file.read_text())
+        resolution = document["model"]["config"]["resolution"]
+        return int(resolution)
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _apply_cached_layers(invocation: Invocation) -> None:
+    from surround.inference.residency import resolve_cached_layers, set_cached_layers
+
+    height = _clip_height(invocation.config_file)
+    count, source, lowered = resolve_cached_layers(
+        invocation.cached_layers,
+        invocation.benchmark_config,
+        clip_height=height,
+    )
+    set_cached_layers(count)
+    height_text = "unknown" if height is None else str(height)
+    print(f"using cached_layers={count} (source: {source}) height={height_text}")
+    if lowered:
+        print(f"VRAM lowered cached_layers to {count}")
 
 
 def _validate_paths(invocation: Invocation) -> None:
@@ -98,6 +142,7 @@ def _is_rank_zero() -> bool:
 def run(arguments: Sequence[str]) -> None:
     invocation = parse_invocation(arguments)
     _validate_paths(invocation)
+    _apply_cached_layers(invocation)
     from surround.inference import point_cloud
 
     with point_cloud_config(invocation.config_file) as config_file:
