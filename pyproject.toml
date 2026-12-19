@@ -54,3 +54,59 @@ Repository = "https://github.com/facebookresearch/surround"
 
 [tool.setuptools.packages.find]
 include = ["surround*"]
+
+[dependency-groups]
+cu130 = [
+  "torch==2.10.0+cu130",
+  "torchvision==0.25.0+cu130",
+  "torchaudio==2.10.0+cu130",
+  "flash-attn==2.7.4.post1+cu130.torch210 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "flash-attn-3-nv==1.0.3+cu130.torch210 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "natten==0.21.6.dev6+cu130.torch210.gb300 ; sys_platform == 'linux'",
+]
+cu128 = [
+  "torch==2.10.0+cu128",
+  "torchvision==0.25.0+cu128",
+  "torchaudio==2.10.0+cu128",
+  "flash-attn==2.7.4.post1+cu128.torch210 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "flash-attn-3-nv==1.0.3+cu128.torch210 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "natten==0.21.6.dev6+cu128.torch210 ; sys_platform == 'linux'",
+]
+
+[tool.uv]
+conflicts = [
+  [{ group = "cu130" }, { group = "cu128" }],
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "cosmos-dependencies"
+url = "https://nvidia-cosmos.github.io/cosmos-dependencies/v1.5.0"
+explicit = true
+
+[tool.uv.sources]
+cosmos-framework = { path = "third_party/cosmos-framework", editable = true }
+torch = [
+  { index = "pytorch-cu130", group = "cu130" },
+  { index = "pytorch-cu128", group = "cu128" },
+]
+torchvision = [
+  { index = "pytorch-cu130", group = "cu130" },
+  { index = "pytorch-cu128", group = "cu128" },
+]
+torchaudio = [
+  { index = "pytorch-cu130", group = "cu130" },
+  { index = "pytorch-cu128", group = "cu128" },
+]
+flash-attn = { index = "cosmos-dependencies" }
+flash-attn-3-nv = { index = "cosmos-dependencies" }
+natten = { index = "cosmos-dependencies" }
